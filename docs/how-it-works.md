@@ -65,3 +65,11 @@ own software drawing. Controls are read and pressed through UI Automation.
   desktop, so they are pressed through UI Automation.
 - Listing every thread before patching functions, as hooking libraries do, took
   350 ms per process. The app is still suspended, so Sidestage skips it.
+
+## Patching functions
+
+`crates/shim/src/patch.rs` puts a five-byte jump at the start of each function.
+Functions that still need the original keep a copy of their first instructions.
+It copies only instruction forms it knows. If a Windows update brings another
+one, nothing is patched and the app is refused, never started without the shim.
+The page that holds the jumps is read-only once it is written.

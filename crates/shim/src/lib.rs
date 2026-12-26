@@ -1,5 +1,7 @@
 mod clipboard;
+mod patch;
 
+use patch::Patch;
 use sidestage_core::state::{State, window};
 use sidestage_core::{inject, input};
 use std::cell::RefCell;
@@ -9,19 +11,13 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, OnceLock};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
-use windows::Win32::System::LibraryLoader::{DisableThreadLibraryCalls, GetModuleFileNameW, GetModuleHandleW};
+use windows::Win32::System::LibraryLoader::{DisableThreadLibraryCalls, GetModuleFileNameW, GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::StationsAndDesktops::{GetThreadDesktop, GetUserObjectInformationW, UOI_NAME};
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NOTIFY_ICON_MESSAGE, NOTIFYICONDATAW, Shell_NotifyIconGetRect};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{BOOL, PCWSTR, w};
-
-unsafe extern "C" {
-    fn MH_Initialize() -> i32;
-    fn MH_CreateHookApi(module: *const u16, name: *const u8, detour: *mut c_void, original: *mut *mut c_void) -> i32;
-    fn MH_EnableHook(target: *mut c_void) -> i32;
-}
+use windows::core::{BOOL, PCSTR, PCWSTR, w};
 
 static STATE: OnceLock<State> = OnceLock::new();
 static PATH: OnceLock<String> = OnceLock::new();
@@ -395,14 +391,10 @@ unsafe extern "system" fn create(token: HANDLE, app: PCWSTR, line: *mut u16, pro
     }
 }
 
-fn place(module: &str, name: &str, detour: *mut c_void, slot: Option<&AtomicUsize>) -> bool {
+fn place(module: &str, name: &str, detour: *mut c_void, original: Option<&'static AtomicUsize>) -> Option<Patch> {
     let (module, name) = (sidestage_core::wide(module), format!("{name}\0"));
-    let mut original = std::ptr::null_mut();
-    let made = unsafe { MH_CreateHookApi(module.as_ptr(), name.as_ptr(), detour, &mut original) } == 0;
-    if let Some(slot) = slot {
-        slot.store(original as usize, SeqCst);
-    }
-    made
+    let target = unsafe { GetProcAddress(GetModuleHandleW(PCWSTR(module.as_ptr())).ok()?, PCSTR(name.as_ptr())) }? as usize;
+    Some(Patch { target, detour: detour as usize, original })
 }
 
 fn desktop() -> Option<String> {
@@ -425,11 +417,8 @@ fn begin(module: HINSTANCE) -> bool {
     let _ = STATE.set(opened);
     let _ = LOOSE.set(std::env::var_os("SIDESTAGE_LOOSE").is_some());
     std::hint::black_box(Shell_NotifyIconGetRect as unsafe fn(_) -> _);
-    if unsafe { MH_Initialize() } != 0 {
-        return false;
-    }
     let user = "user32.dll";
-    let placed = [
+    let patches = [
         place(user, "SendInput", send_input as *mut c_void, None),
         place(user, "keybd_event", keybd_event as *mut c_void, None),
         place(user, "mouse_event", mouse_event as *mut c_void, None),
@@ -454,8 +443,8 @@ fn begin(module: HINSTANCE) -> bool {
     ]
     .into_iter()
     .chain(clipboard::detours().into_iter().map(|(name, detour)| place(user, name, detour, None)))
-    .all(|placed| placed);
-    if !placed || unsafe { MH_EnableHook(std::ptr::null_mut()) } != 0 {
+    .collect::<Option<Vec<_>>>();
+    if !patches.is_some_and(|patches| unsafe { patch::apply(&patches) }) {
         return false;
     }
     state().shared.shims.fetch_add(1, SeqCst);

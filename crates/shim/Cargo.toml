@@ -12,6 +12,3 @@ crate-type = ["cdylib"]
 [dependencies]
 sidestage-core.workspace = true
 windows.workspace = true
-
-[build-dependencies]
-cc = "1"

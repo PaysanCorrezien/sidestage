@@ -87,7 +87,7 @@ from your files: their apps run as you.
 
 ## Build it yourself
 
-This needs [Rust](https://rustup.rs) and the Visual Studio C++ build tools:
+This needs [Rust](https://rustup.rs) and the Visual Studio build tools:
 
 ```
 cargo build --release
@@ -108,5 +108,4 @@ Both files are then in `target\release`.
 - [Contributing](CONTRIBUTING.md)
 - [Security](SECURITY.md)
 
-MIT licence. `crates/shim/minhook` is
-[MinHook](https://github.com/TsudaKageyu/minhook), under BSD-2-Clause.
+MIT licence.
