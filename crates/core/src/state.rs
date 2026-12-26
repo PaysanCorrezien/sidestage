@@ -60,6 +60,7 @@ pub struct Shared {
     pub host: AtomicU32,
     pub host_born: AtomicI64,
     pub lost_input: AtomicU32,
+    pub alt_used: AtomicU32,
     pub menu_retries: AtomicU32,
     pub refused_children: AtomicU32,
     pub tray: [Tray; 32],

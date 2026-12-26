@@ -232,7 +232,13 @@ pub fn key(state: &State, key: u16, scan: u16, up: bool, extended: bool, extra: 
     }
     let target = focus(front);
     let plain = sides(key).first().copied().unwrap_or(key);
-    let shape = 1 | (scan & 0xff) << 16 | (extended as u32) << 24 | ((alt || (!up && system)) as u32) << 29 | if up { 3 << 30 } else { 0 };
+    let menu_key = plain == 0x12;
+    let used = if menu_key { state.shared.alt_used.swap(0, SeqCst) != 0 } else { false };
+    if alt && !menu_key {
+        state.shared.alt_used.store(1, SeqCst);
+    }
+    let message = if menu_key && up && used { WM_KEYUP } else { message };
+    let shape = 1 | (scan & 0xff) << 16 | (extended as u32) << 24 | ((if menu_key { !up } else { alt }) as u32) << 29 | if up { 3 << 30 } else { 0 };
     let ready = |target: HWND| settle(target, if LAST.swap(target.0 as i64, SeqCst) == target.0 as i64 { WAITING.swap(0, SeqCst) as usize } else { 0 });
     if UNICODE.swap(0, SeqCst) != 0 || modifiers(state) != 0 {
         ready(target);

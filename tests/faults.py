@@ -212,6 +212,34 @@ def sweep(name):
     return {"passed": result == [True, True, False, False] and not named, "left": result}
 
 
+def stray(name):
+    kernel, user = ctypes.WinDLL("kernel32"), ctypes.WinDLL("user32")
+    kernel.CreateProcessW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, *[ctypes.c_void_p] * 2, ctypes.c_int, ctypes.c_uint, *[ctypes.c_void_p] * 4]
+    title = ctypes.create_unicode_buffer(f"WinSta0\\sidestage-{name}")
+
+    def outside(desktop):
+        info, made = (ctypes.c_uint64 * 13)(104, 0, ctypes.addressof(desktop)), (ctypes.c_uint64 * 3)()
+        assert kernel.CreateProcessW(None, ctypes.create_unicode_buffer("charmap.exe"), None, None, 0, 0, None, None, ctypes.addressof(info), ctypes.addressof(made))
+        return ctypes.c_void_p(made[0])
+
+    app = outside(title)
+    user.WaitForInputIdle(app, 5000)
+    time.sleep(0.3)
+    began = time.perf_counter()
+    if name.endswith("orphan"):
+        subprocess.run(["taskkill", "/f", "/pid", str(tool("info", name)["pid"])], capture_output=True)
+    said = tool("destroy", name)
+    gone = kernel.WaitForSingleObject(app, 0) == 0
+    if not gone:
+        kernel.TerminateProcess(app, 1)
+    tool("create", name)
+    return {"passed": gone and "leftover" not in said, "seconds": round(time.perf_counter() - began, 1)}
+
+
+def orphan(name):
+    return stray(name)
+
+
 def leftover(name):
     folder = pathlib.Path(os.environ["LOCALAPPDATA"], "Sidestage", name)
     old = folder / "profile" / "old"
@@ -272,6 +300,62 @@ late=put(13,b'z\\0\\0\\0');r=(a,b,c,late)""")
     return {"passed": seen == ("déjà", "déjà", "déjà", False), "seen": seen}
 
 
+def shot(name):
+    seen = script(name, "shot", """
+g=C.WinDLL('gdi32');u.CreateWindowExW.restype=u.GetDC.restype=g.CreateCompatibleDC.restype=g.CreateCompatibleBitmap.restype=g.SelectObject.restype=V
+u.CreateWindowExW.argtypes=[C.c_uint,C.c_wchar_p,C.c_wchar_p,C.c_uint]+[C.c_int]*4+[V]*4
+g.CreateCompatibleDC.argtypes=[V];g.CreateCompatibleBitmap.argtypes=[V,C.c_int,C.c_int];g.SelectObject.argtypes=[V,V]
+g.GetPixel.argtypes=[V,C.c_int,C.c_int];g.GetPixel.restype=C.c_uint
+g.BitBlt.argtypes=[V]+[C.c_int]*4+[V,C.c_int,C.c_int,C.c_uint];g.StretchBlt.argtypes=[V]+[C.c_int]*4+[V]+[C.c_int]*4+[C.c_uint]
+u.CreateWindowExW(0,'STATIC','',0x90000004,300,200,200,100,None,None,None,None)
+m=(C.c_byte*48)()
+for _ in range(20):
+    while u.PeekMessageW(m,None,0,0,1):u.DispatchMessageW(m)
+    time.sleep(.01)
+s=u.GetDC(None);d=g.CreateCompatibleDC(s);g.SelectObject(d,g.CreateCompatibleBitmap(s,400,300))
+r=[g.BitBlt(d,0,0,400,300,s,250,150,0x40CC0020),g.GetPixel(d,150,100),g.GetPixel(d,20,20),g.StretchBlt(d,0,0,200,150,s,250,150,400,300,0xCC0020),g.GetPixel(d,75,50),g.GetPixel(d,5,5)]
+""")
+    return {"passed": seen[0] == seen[3] == 1 and seen[1] == seen[4] not in (0, 0x302820) and seen[2] == seen[5] == 0x302820, "seen": seen}
+
+
+def reserved(name):
+    seen = script(name, "reserved", """
+P="import ctypes as C,sys,time;print(C.windll.user32.RegisterHotKey(None,1,0x4001,0x41),flush=True);time.sleep(float(sys.argv[1]))"
+go=lambda s:subprocess.Popen([sys.executable,'-c',P,s],stdout=subprocess.PIPE,text=True)
+first=go('60');r=[first.stdout.readline().strip(),go('0').stdout.readline().strip()]
+first.kill();first.wait();r.append(go('0').stdout.readline().strip())
+""")
+    return {"passed": seen == ["1", "0", "1"], "seen": seen}
+
+
+def alt(name):
+    seen = script(name, "alt", """
+P=C.WINFUNCTYPE(C.c_ssize_t,V,C.c_uint,C.c_size_t,C.c_ssize_t);log=[]
+u.DefWindowProcW.restype=C.c_ssize_t;u.DefWindowProcW.argtypes=[V,C.c_uint,C.c_size_t,C.c_ssize_t]
+def proc(h,m,w,p):
+    if m in(0x100,0x101,0x104,0x105):log.append((m,w,p>>29&1))
+    return u.DefWindowProcW(h,m,w,p)
+class K(C.Structure):_fields_=[('s',C.c_uint),('p',P),('a',C.c_int),('b',C.c_int),('i',V),('c',V),('d',V),('e',V),('m',C.c_wchar_p),('n',C.c_wchar_p)]
+q=P(proc);u.RegisterClassW(C.byref(K(0,q,0,0,None,None,None,None,None,'AltTest')))
+u.CreateWindowExW.restype=V;u.CreateWindowExW.argtypes=[C.c_uint,C.c_wchar_p,C.c_wchar_p,C.c_uint]+[C.c_int]*4+[V]*4
+h=u.CreateWindowExW(0,'AltTest','alt',0x10CF0000,100,100,300,200,None,None,None,None);u.SetForegroundWindow.argtypes=[V];u.SetForegroundWindow(h);m=(C.c_byte*48)()
+def pump(s):
+    e=time.time()+s
+    while time.time()<e:
+        while u.PeekMessageW(m,None,0,0,1):u.DispatchMessageW(m)
+        time.sleep(.002)
+def go(keys,count):
+    log.clear()
+    for key,up in keys:u.keybd_event(key,0,up*2,0);pump(.03)
+    until=time.time()+5
+    while len(log)<count and time.time()<until:pump(.01)
+    pump(.05);return list(log)
+pump(.1);use=[(18,0),(0x7C,0),(0x7C,1),(18,1)];r=[go([(18,0),(18,1)],2),go(use,4)];u.RegisterHotKey(None,1,0x4001,0x7C);r+=[go(use,3),go([(18,0),(0x7C,0),(18,1),(0x7C,1)],3)]
+""")
+    down, up, plain, key, back = (0x104, 18, 1), (0x105, 18, 0), (0x101, 18, 0), (0x104, 0x7C, 1), (0x105, 0x7C, 1)
+    return {"passed": seen == [[down, up], [down, key, back, plain], [down, back, plain], [down, up, (0x101, 0x7C, 0)]], "seen": seen}
+
+
 def hooks(name):
     seen = script(name, "hooks", """
 P=C.WINFUNCTYPE(C.c_ssize_t,C.c_int,C.c_size_t,C.c_ssize_t);f=P(lambda a,b,c:0)
@@ -297,7 +381,7 @@ if __name__ == "__main__":
         except RuntimeError as error:
             results[test.__name__].update(passed=False, cleanup=str(error))
 
-    every = [escape, small, leak, large, accents, locks, torn, stall, race, leaving, hooks, impostor, second_host, frozen, sweep, leftover, visible_host, hung, neighbour, dos_text]
+    every = [escape, small, leak, large, accents, locks, torn, stall, race, leaving, hooks, shot, reserved, alt, impostor, second_host, frozen, sweep, stray, orphan, leftover, visible_host, hung, neighbour, dos_text]
     chosen = [test for test in every if not sys.argv[1:] or test.__name__ in sys.argv[1:]]
     threads = [threading.Thread(target=one, args=(test,)) for test in chosen]
     [thread.start() for thread in threads]

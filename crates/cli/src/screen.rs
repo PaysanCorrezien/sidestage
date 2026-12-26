@@ -1,35 +1,18 @@
 use sidestage_core::Res;
+pub use sidestage_core::screen::{class, rect};
+use sidestage_core::screen::{all, drawable, draw};
 use std::ffi::c_void;
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::BOOL;
-
-unsafe extern "system" fn collect(window: HWND, list: LPARAM) -> BOOL {
-    unsafe { (*(list.0 as *mut Vec<HWND>)).push(window) };
-    true.into()
-}
 
 pub fn size() -> (i32, i32) {
     unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }
 }
 
-pub fn rect(window: HWND) -> RECT {
-    let mut rect = RECT::default();
-    let _ = unsafe { GetWindowRect(window, &mut rect) };
-    rect
-}
-
 pub fn title(window: HWND) -> String {
     let mut text = [0u16; 512];
     let count = unsafe { InternalGetWindowText(window, &mut text) };
-    String::from_utf16_lossy(&text[..count.max(0) as usize])
-}
-
-pub fn class(window: HWND) -> String {
-    let mut text = [0u16; 256];
-    let count = unsafe { GetClassNameW(window, &mut text) };
     String::from_utf16_lossy(&text[..count.max(0) as usize])
 }
 
@@ -40,19 +23,11 @@ pub fn pid(window: HWND) -> u32 {
 }
 
 pub fn minimized() -> Vec<HWND> {
-    let mut all: Vec<HWND> = Vec::new();
-    let _ = unsafe { EnumWindows(Some(collect), LPARAM(&mut all as *mut _ as isize)) };
-    all.retain(|&window| unsafe { IsWindowVisible(window).as_bool() && IsIconic(window).as_bool() });
-    all
+    all().into_iter().filter(|&window| unsafe { IsIconic(window) }.as_bool()).collect()
 }
 
 pub fn windows() -> Vec<HWND> {
-    let mut all: Vec<HWND> = Vec::new();
-    let _ = unsafe { EnumWindows(Some(collect), LPARAM(&mut all as *mut _ as isize)) };
-    all.retain(|&window| unsafe { IsWindowVisible(window).as_bool() && !IsIconic(window).as_bool() } && {
-        let r = rect(window);
-        r.right - r.left > 16 && r.bottom - r.top > 16 && !class(window).starts_with("UAC")
-    });
+    let all: Vec<HWND> = all().into_iter().filter(|&window| drawable(window)).collect();
     let (width, height) = size();
     for &window in &all {
         let r = rect(window);
@@ -63,13 +38,6 @@ pub fn windows() -> Vec<HWND> {
         }
     }
     all
-}
-
-fn frame(window: HWND) -> i32 {
-    unsafe {
-        let sizable = GetWindowLongPtrW(window, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0;
-        if sizable && !IsZoomed(window).as_bool() { GetSystemMetrics(SM_CXSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER) } else { 0 }
-    }
 }
 
 pub fn capture(file: &str, cursor: POINT, only: Option<HWND>) -> Res<(i32, i32, usize)> {
@@ -90,25 +58,7 @@ pub fn capture(file: &str, cursor: POINT, only: Option<HWND>) -> Res<(i32, i32, 
         let canvas = CreateCompatibleDC(Some(screen));
         let sheet = CreateCompatibleBitmap(screen, width, height);
         let old = SelectObject(canvas, sheet.into());
-        let back = CreateSolidBrush(windows::Win32::Foundation::COLORREF(0x00302820));
-        FillRect(canvas, &RECT { left: 0, top: 0, right: width, bottom: height }, back);
-        let _ = DeleteObject(back.into());
-        for &window in list.iter().rev() {
-            let r = rect(window);
-            let (w, h) = (r.right - r.left, r.bottom - r.top);
-            let part = CreateCompatibleDC(Some(screen));
-            let image = CreateCompatibleBitmap(screen, w, h);
-            let before = SelectObject(part, image.into());
-            if !IsHungAppWindow(window).as_bool() && sidestage_core::input::send(window, WM_NULL, 0, LPARAM(0)).is_some() && PrintWindow(window, part, PRINT_WINDOW_FLAGS(2)).as_bool() {
-                let edge = frame(window);
-                let empty = |x: i32, y: i32| GetPixel(part, x, y).0 == 0;
-                let edge = if edge > 0 && w > 4 * edge && h > 4 * edge && empty(edge / 2, h / 2) && empty(w - edge / 2 - 1, h / 2) && empty(w / 2, h - edge / 2 - 1) { edge } else { 0 };
-                let _ = BitBlt(canvas, r.left + edge, r.top, w - 2 * edge, h - edge, Some(part), edge, 0, SRCCOPY);
-            }
-            SelectObject(part, before);
-            let _ = DeleteObject(image.into());
-            let _ = DeleteDC(part);
-        }
+        draw(canvas, screen, &list, POINT::default(), width, height);
         let arrow = [(0, 0), (0, 17), (4, 13), (7, 20), (10, 19), (7, 12), (12, 12)].map(|(x, y)| POINT { x: cursor.x + x, y: cursor.y + y });
         let red = CreateSolidBrush(windows::Win32::Foundation::COLORREF(0x003030F0));
         let brush = SelectObject(canvas, red.into());

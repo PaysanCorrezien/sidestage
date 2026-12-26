@@ -146,6 +146,7 @@ fn vacated(name: &str) -> Res<()> {
     let until = Instant::now() + Duration::from_secs(10);
     while let Ok(desktop) = unsafe { OpenDesktopW(PCWSTR(title.as_ptr()), DESKTOP_CONTROL_FLAGS(0), false, 1) } {
         let _ = unsafe { CloseDesktop(desktop) };
+        host::end_strays(name);
         if Instant::now() > until {
             return Err(format!("apps are still open on desktop {name}, so its files were kept"));
         }

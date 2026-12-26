@@ -3,13 +3,14 @@ mod patch;
 
 use patch::Patch;
 use sidestage_core::state::{State, window};
-use sidestage_core::{inject, input};
+use sidestage_core::{inject, input, screen};
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, OnceLock};
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::{DisableThreadLibraryCalls, GetModuleFileNameW, GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::StationsAndDesktops::{GetThreadDesktop, GetUserObjectInformationW, UOI_NAME};
@@ -97,6 +98,8 @@ static SET_HOOK_W: AtomicUsize = AtomicUsize::new(0);
 static SET_HOOK_A: AtomicUsize = AtomicUsize::new(0);
 static UNHOOK: AtomicUsize = AtomicUsize::new(0);
 static CREATE: AtomicUsize = AtomicUsize::new(0);
+static COPY: AtomicUsize = AtomicUsize::new(0);
+static STRETCH: AtomicUsize = AtomicUsize::new(0);
 
 unsafe extern "system" fn send_input(count: u32, events: *const INPUT, size: i32) -> u32 {
     if events.is_null() || size != size_of::<INPUT>() as i32 {
@@ -311,6 +314,47 @@ unsafe extern "system" fn unhook(hook: HHOOK) -> BOOL {
     unsafe { original!(UNHOOK, unsafe extern "system" fn(HHOOK) -> BOOL)(hook) }
 }
 
+type Copy = unsafe extern "system" fn(HDC, i32, i32, i32, i32, HDC, i32, i32, u32) -> BOOL;
+type Stretch = unsafe extern "system" fn(HDC, i32, i32, i32, i32, HDC, i32, i32, i32, i32, u32) -> BOOL;
+
+unsafe fn from_screen(source: HDC, area: RECT, then: impl FnOnce(HDC) -> BOOL) -> Option<BOOL> {
+    let (width, height) = (area.right - area.left, area.bottom - area.top);
+    let whole = !source.is_invalid() && unsafe { GetObjectType(HGDIOBJ(source.0)) == OBJ_DC.0 as u32 && WindowFromDC(source) == GetDesktopWindow() };
+    if !whole || width <= 0 || height <= 0 {
+        return None;
+    }
+    unsafe {
+        let canvas = CreateCompatibleDC(Some(source));
+        let sheet = CreateCompatibleBitmap(source, width, height);
+        let old = SelectObject(canvas, sheet.into());
+        let list: Vec<HWND> = screen::all().into_iter().filter(|&window| screen::drawable(window)).collect();
+        screen::draw(canvas, source, &list, POINT { x: area.left, y: area.top }, width, height);
+        let done = then(canvas);
+        SelectObject(canvas, old);
+        let _ = DeleteObject(sheet.into());
+        let _ = DeleteDC(canvas);
+        Some(done)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe extern "system" fn copy(target: HDC, x: i32, y: i32, width: i32, height: i32, source: HDC, left: i32, top: i32, how: u32) -> BOOL {
+    unsafe {
+        let real = original!(COPY, Copy);
+        let area = RECT { left, top, right: left.saturating_add(width), bottom: top.saturating_add(height) };
+        from_screen(source, area, |canvas| real(target, x, y, width, height, canvas, 0, 0, how & !CAPTUREBLT.0)).unwrap_or_else(|| real(target, x, y, width, height, source, left, top, how))
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe extern "system" fn stretch(target: HDC, x: i32, y: i32, width: i32, height: i32, source: HDC, left: i32, top: i32, wide: i32, high: i32, how: u32) -> BOOL {
+    unsafe {
+        let real = original!(STRETCH, Stretch);
+        let area = RECT { left, top, right: left.saturating_add(wide), bottom: top.saturating_add(high) };
+        from_screen(source, area, |canvas| real(target, x, y, width, height, canvas, 0, 0, wide, high, how & !CAPTUREBLT.0)).unwrap_or_else(|| real(target, x, y, width, height, source, left, top, wide, high, how))
+    }
+}
+
 #[derive(PartialEq)]
 enum Place {
     Here,
@@ -435,6 +479,8 @@ fn begin(module: HINSTANCE) -> bool {
         place(user, "SetWindowsHookExW", set_hook_w as *mut c_void, Some(&SET_HOOK_W)),
         place(user, "SetWindowsHookExA", set_hook_a as *mut c_void, Some(&SET_HOOK_A)),
         place(user, "UnhookWindowsHookEx", unhook as *mut c_void, Some(&UNHOOK)),
+        place("gdi32.dll", "BitBlt", copy as *mut c_void, Some(&COPY)),
+        place("gdi32.dll", "StretchBlt", stretch as *mut c_void, Some(&STRETCH)),
         place("shell32.dll", "Shell_NotifyIconW", tray as *mut c_void, None),
         place("shell32.dll", "Shell_NotifyIconA", tray_narrow as *mut c_void, None),
         place("kernelbase.dll", "LoadLibraryExW", load as *mut c_void, Some(&LOAD)),

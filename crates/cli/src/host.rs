@@ -1,6 +1,6 @@
 use crate::process::{Job, start, station_without_clipboard};
 use crate::{LEFTOVER, alone, clear, pipe, request, root, screen, ui::Ui};
-use sidestage_core::state::State;
+use sidestage_core::state::{State, born};
 use sidestage_core::{Res, input, wide};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
@@ -417,7 +417,7 @@ impl Host {
             }
             "stop" => {
                 let (ended, ms) = self.job.end()?;
-                Ok(json!({"stopped": self.name, "processes_ended": ended, "processes_left": 0, "ms": ms}))
+                Ok(json!({"stopped": self.name, "processes_ended": ended + end_strays(&self.name), "processes_left": 0, "ms": ms}))
             }
             other => Err(format!("{other} is not a desktop command")),
         }
@@ -452,6 +452,34 @@ fn family(root: u32) -> Vec<u32> {
     known
 }
 
+pub fn end_strays(name: &str) -> u32 {
+    use std::os::windows::fs::MetadataExt;
+    let Some(since) = root().ok().and_then(|root| std::fs::metadata(root.join(name)).ok()).map(|folder| folder.creation_time()) else { return 0 };
+    let ids = |desktop: &str| {
+        let title = wide(desktop);
+        let desktop = unsafe { OpenDesktopW(PCWSTR(title.as_ptr()), DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS.0 | DESKTOP_ENUMERATE.0) }.ok()?;
+        let found: std::collections::HashSet<u32> = sidestage_core::screen::on(Some(desktop)).into_iter().map(screen::pid).collect();
+        let _ = unsafe { CloseDesktop(desktop) };
+        Some(found)
+    };
+    let (Some(here), Some(shown)) = (ids(&format!("sidestage-{name}")), ids("Default")) else { return 0 };
+    let mut ended = 0;
+    for pid in here.difference(&shown).copied().filter(|&pid| pid != std::process::id() && pid != 0) {
+        let Ok(process) = (unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, false, pid) }) else { continue };
+        if born(process) > since && unsafe { TerminateProcess(process, 1) }.is_ok() {
+            unsafe { WaitForSingleObject(process, 2000) };
+            ended += 1;
+        }
+        let _ = unsafe { CloseHandle(process) };
+    }
+    ended
+}
+
+fn leave(name: &str, code: i32) -> ! {
+    end_strays(name);
+    std::process::exit(code)
+}
+
 pub fn serve(name: &str, owner: Option<u32>) -> Res<Value> {
     if own_desktop().is_none_or(|own| own != format!("sidestage-{name}")) {
         return Err("serve only runs on its own hidden desktop; use create".into());
@@ -461,7 +489,7 @@ pub fn serve(name: &str, owner: Option<u32>) -> Res<Value> {
     if owner.is_some() {
         let minutes = std::env::var("SIDESTAGE_IDLE_MINUTES").ok().and_then(|minutes| minutes.parse().ok()).unwrap_or(15.0);
         let limit = Duration::from_secs_f64(f64::clamp(minutes, 0.01, 1440.0) * 60.0);
-        let used = used.clone();
+        let (used, title) = (used.clone(), name.to_owned());
         std::thread::spawn(move || {
             let mut busy_since = None;
             loop {
@@ -470,10 +498,10 @@ pub fn serve(name: &str, owner: Option<u32>) -> Res<Value> {
                     Ok(used) => {
                         busy_since = None;
                         if used.elapsed() > limit {
-                            std::process::exit(0);
+                            leave(&title, 0);
                         }
                     }
-                    Err(_) if busy_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(180) => std::process::exit(1),
+                    Err(_) if busy_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(180) => leave(&title, 1),
                     Err(_) => {}
                 }
             }
@@ -481,10 +509,11 @@ pub fn serve(name: &str, owner: Option<u32>) -> Res<Value> {
     }
     if let Some(owner) = owner {
         let owner = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, owner) }.map_err(|error| error.to_string())?.0 as usize;
+        let title = name.to_owned();
         std::thread::spawn(move || {
             unsafe { WaitForSingleObject(HANDLE(owner as *mut _), INFINITE) };
             std::thread::sleep(Duration::from_secs(3));
-            std::process::exit(0);
+            leave(&title, 0);
         });
     }
     let address = wide(&pipe(name));

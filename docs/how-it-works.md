@@ -33,6 +33,7 @@ own code runs. The DLL answers these calls for that agent alone:
 | `GetCursorPos`, `GetAsyncKeyState`, mouse buttons in `GetKeyState` | the agent's own pointer and keys |
 | `RegisterHotKey` | private; the agent's `key` tool triggers it |
 | Low-level keyboard and mouse hooks | see only the agent's input |
+| Copying the screen (`BitBlt`, `StretchBlt`) | draws the agent's own windows |
 | Clipboard functions | the agent's own clipboard |
 | `Shell_NotifyIcon` | listed by `tray` |
 | `SwitchDesktop` | refused |
