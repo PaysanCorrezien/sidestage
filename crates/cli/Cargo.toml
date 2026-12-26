@@ -1,0 +1,12 @@
+[package]
+name = "sidestage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sidestage-core.workspace = true
+png = "0.18"
+serde_json = "1"
+windows.workspace = true

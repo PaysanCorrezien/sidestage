@@ -1,0 +1,47 @@
+name: Build
+on:
+  pull_request:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component clippy
+      - run: cargo clippy --release --all --locked -- -D warnings
+      - run: cargo build --release --locked
+      - run: python tests/twins.py 20
+      - run: python tests/faults.py escape small leak accents locks hooks impostor visible_host hung neighbour
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory sidestage | Out-Null
+          Copy-Item target/release/sidestage.exe, target/release/sidestage_shim.dll, README.md, LICENSE sidestage
+          Copy-Item crates/shim/minhook/LICENSE.txt sidestage/LICENSE-MinHook.txt
+          Compress-Archive sidestage sidestage-windows-x64.zip
+          (Get-FileHash sidestage-windows-x64.zip -Algorithm SHA256).Hash.ToLower() + "  sidestage-windows-x64.zip" | Set-Content sidestage-windows-x64.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sidestage-windows-x64
+          path: sidestage-windows-x64.zip*
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: sidestage-windows-x64
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" sidestage-windows-x64.zip sidestage-windows-x64.zip.sha256 --repo "$GITHUB_REPOSITORY" --draft --title "$TAG" --notes "See CHANGELOG.md."
