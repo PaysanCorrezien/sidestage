@@ -26,7 +26,7 @@ jobs:
           Copy-Item target/release/sidestage.exe, target/release/sidestage_shim.dll, README.md, LICENSE sidestage
           Copy-Item crates/shim/minhook/LICENSE.txt sidestage/LICENSE-MinHook.txt
           Compress-Archive sidestage sidestage-windows-x64.zip
-          (Get-FileHash sidestage-windows-x64.zip -Algorithm SHA256).Hash.ToLower() + "  sidestage-windows-x64.zip" | Set-Content sidestage-windows-x64.zip.sha256
+          (Get-FileHash sidestage-windows-x64.zip -Algorithm SHA256).Hash.ToLower() + "  sidestage-windows-x64.zip" + "`n" | Set-Content -NoNewline sidestage-windows-x64.zip.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: sidestage-windows-x64
