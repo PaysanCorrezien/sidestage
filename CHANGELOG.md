@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Reading a delayed clipboard format no longer changes the clipboard sequence
+  number, as on a normal desktop.
+
 ## 0.1.1
 
 - MinHook is gone. Sidestage patches functions with its own small Rust module and

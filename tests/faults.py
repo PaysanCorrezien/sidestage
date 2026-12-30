@@ -77,6 +77,20 @@ r=(a,b,c)""")
     return {"passed": seen == ("déjà €", "déjà €", "déjà"), "seen": seen}
 
 
+def rendering(name):
+    seen = script(name, "rendering", """
+P=C.WINFUNCTYPE(C.c_ssize_t,V,C.c_uint,C.c_size_t,C.c_ssize_t);asked=[]
+u.CreateWindowExW.restype=u.SetWindowLongPtrW.restype=V;u.SetWindowLongPtrW.argtypes=[V,C.c_int,V];u.DefWindowProcW.argtypes=[V,C.c_uint,C.c_size_t,C.c_ssize_t];u.OpenClipboard.argtypes=[V]
+def proc(h,m,w,l):
+    if m==0x305:asked.append(w);put(w,'late'.encode('utf-16le')+b'\\0\\0');return 0
+    return u.DefWindowProcW(h,m,w,l)
+f=P(proc);h=u.CreateWindowExW(0,'STATIC',None,0,0,0,0,0,None,None,None,None);u.SetWindowLongPtrW(h,-4,C.cast(f,V))
+u.OpenClipboard(h);u.EmptyClipboard();u.SetClipboardData(13,None);u.CloseClipboard();a=u.GetClipboardSequenceNumber()
+u.OpenClipboard(None);text=C.wstring_at(k.GlobalLock(u.GetClipboardData(13)));u.CloseClipboard();b=u.GetClipboardSequenceNumber()
+copy(13,'new'.encode('utf-16le')+b'\\0\\0');r=(text,asked,b==a,u.GetClipboardSequenceNumber()!=b)""")
+    return {"passed": seen == ("late", [13], True, True), "seen": seen}
+
+
 def locks(name):
     for kind in ("lock", "input"):
         script(name, f"hold-{kind}", f"""
@@ -381,7 +395,7 @@ if __name__ == "__main__":
         except RuntimeError as error:
             results[test.__name__].update(passed=False, cleanup=str(error))
 
-    every = [escape, small, leak, large, accents, locks, torn, stall, race, leaving, hooks, shot, reserved, alt, impostor, second_host, frozen, sweep, stray, orphan, leftover, visible_host, hung, neighbour, dos_text]
+    every = [escape, small, leak, large, accents, rendering, locks, torn, stall, race, leaving, hooks, shot, reserved, alt, impostor, second_host, frozen, sweep, stray, orphan, leftover, visible_host, hung, neighbour, dos_text]
     chosen = [test for test in every if not sys.argv[1:] or test.__name__ in sys.argv[1:]]
     threads = [threading.Thread(target=one, args=(test,)) for test in chosen]
     [thread.start() for thread in threads]

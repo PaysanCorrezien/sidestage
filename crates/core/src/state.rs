@@ -271,6 +271,7 @@ impl State {
             }
         }
         let Some(format) = self.shared.formats.iter().find(|format| matches!(format.id.load(SeqCst), 0) || format.id.load(SeqCst) == id) else { return false };
+        let rendered = data.is_some() && format.id.load(SeqCst) == id && format.waiting.load(SeqCst) != 0;
         if let Some(data) = data {
             let start = self.shared.clip_used.load(SeqCst) as usize;
             if data.len() > CLIP_BYTES - start {
@@ -291,7 +292,9 @@ impl State {
         }
         format.waiting.store(data.is_none() as u32, SeqCst);
         format.id.store(id, SeqCst);
-        self.shared.clip_sequence.fetch_add(1, SeqCst);
+        if !rendered {
+            self.shared.clip_sequence.fetch_add(1, SeqCst);
+        }
         true
     }
 
